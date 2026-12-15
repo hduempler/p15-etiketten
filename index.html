@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Etiketten drucken</title>
+<meta name="theme-color" content="#0b5d63">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1416);--ink:light-dark(#14161a,#e8eeee);--band:#0b5d63;--soft:light-dark(#e4eded,#16262a);--line:light-dark(#c9d6d7,#2a3c40);--accent:#ff6f59;--muted:light-dark(#4d5a5c,#9fb0b2)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+header{background:var(--band);color:#fff;padding:18px max(16px,calc((100% - 1100px)/2))}
+header .row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:32px;line-height:1.05;margin:0;font-weight:700;letter-spacing:-.01em}
+#conn{display:flex;align-items:center;gap:10px;font-size:15px}
+#dot{width:12px;height:12px;border-radius:50%;background:#8aa3a5;flex:none}
+#dot.on{background:#7be08f}#dot.busy{background:#ffd166}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 40px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}}
+label.t{display:block;font-weight:600;margin:0 0 6px}
+textarea{width:100%;min-height:220px;font:18px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;padding:12px;border:2px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);resize:vertical}
+textarea:focus,select:focus,input:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.hint{color:var(--muted);font-size:14px;margin:6px 0 16px}
+.opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.opts label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--muted)}
+select,input[type=number]{font-size:16px;height:44px;padding:0 10px;border:2px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.check{flex-direction:row!important;align-items:center;gap:10px!important;color:var(--ink)!important;font-size:16px!important;min-height:44px}
+.check input{width:22px;height:22px;accent-color:var(--band)}
+button{font:inherit;font-weight:600;border:0;border-radius:10px;min-height:44px;padding:0 18px;cursor:pointer}
+#print{width:100%;margin-top:18px;height:56px;font-size:19px;background:var(--accent);color:#fff}
+#print:disabled{opacity:.55;cursor:default}
+#connect{background:#fff;color:var(--band)}
+#status{margin-top:12px;min-height:1.5em;font-size:15px}
+#status.err{color:var(--accent);font-weight:600}
+.previews{background:var(--soft);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px;align-content:start}
+.previews h2{font-size:16px;margin:0;color:var(--muted);font-weight:600}
+#list{display:flex;flex-direction:column;gap:12px}
+.lab{display:flex;align-items:center;gap:12px}
+.lab canvas{background:#fff;border-radius:6px;box-shadow:0 1px 3px rgba(0,0,0,.25);width:min(100%,340px);height:auto;image-rendering:pixelated}
+.lab span{color:var(--muted);font-size:14px;white-space:nowrap}
+.empty{color:var(--muted)}
+#nobt{display:none;background:var(--accent);color:#fff;padding:12px 16px;border-radius:10px;margin-bottom:16px}
+</style>
+</head>
+<body>
+<header><div class="row">
+  <h1>Etiketten drucken</h1>
+  <div id="conn"><span id="dot"></span><span id="connText">Nicht verbunden</span><button id="connect" type="button">Verbinden</button></div>
+</div></header>
+<main>
+  <section>
+    <div id="nobt">Dieser Browser kann kein Bluetooth. Auf dem iPad die App <b>Bluefy</b> verwenden, am Mac <b>Chrome</b>.</div>
+    <label class="t" for="text">Texte – eine Zeile pro Etikett</label>
+    <textarea id="text" spellcheck="false" autocapitalize="sentences" placeholder="Mehl
+Zucker
+Gewürze|Oregano"></textarea>
+    <p class="hint">„|“ macht eine neue Zeile auf demselben Etikett.</p>
+    <div class="opts">
+      <label>Größe (Länge × Breite)<select id="size"></select></label>
+      <label>Schrift<select id="font"></select></label>
+      <label>Kopien je Etikett<input id="copies" type="number" min="1" max="50" value="1" inputmode="numeric"></label>
+      <label class="check"><input id="frame" type="checkbox">Rahmen</label>
+    </div>
+    <button id="print" type="button">Drucken</button>
+    <div id="status" role="status"></div>
+  </section>
+  <section class="previews" aria-label="Vorschau">
+    <h2>Vorschau – so wird gedruckt</h2>
+    <div id="list"><p class="empty">Noch kein Text eingegeben.</p></div>
+  </section>
+</main>
+<script>
+{
+const SIZES = ['40x12','40x14','40x15','30x12','30x14','30x15','22x12','22x14','26x15','50x15'];
+const FONTS = {
+  'Fett': ['700', '-apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif'],
+  'Normal': ['400', '-apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif'],
+  'Schmal': ['600', '"Avenir Next Condensed", "Arial Narrow", sans-serif'],
+  'Rund': ['700', 'ui-rounded, "SF Pro Rounded", -apple-system, sans-serif'],
+  'Schreibmaschine': ['400', 'Menlo, "Courier New", monospace'],
+};
+const DOTS = mm => Math.round(mm * 8);   // 203 dpi = 8 dots per mm
+const $ = id => document.getElementById(id);
+const el = {text:$('text'), size:$('size'), font:$('font'), copies:$('copies'), frame:$('frame'),
+  print:$('print'), status:$('status'), list:$('list'), dot:$('dot'), connText:$('connText'), connect:$('connect')};
+
+el.size.innerHTML = SIZES.map(s => { const [l,w] = s.split('x'); return `<option value="${s}">${l} × ${w} mm</option>`; }).join('');
+el.font.innerHTML = Object.keys(FONTS).map(f => `<option>${f}</option>`).join('');
+
+// ---------- remember inputs ----------
+const KEY = 'p15-etiketten';
+try {
+  const s = JSON.parse(localStorage.getItem(KEY) || '{}');
+  if (s.text) el.text.value = s.text;
+  if (SIZES.includes(s.size)) el.size.value = s.size;
+  if (s.font in FONTS) el.font.value = s.font;
+  if (s.copies) el.copies.value = s.copies;
+  el.frame.checked = !!s.frame;
+} catch (e) {}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify({text: el.text.value, size: el.size.value,
+    font: el.font.value, copies: el.copies.value, frame: el.frame.checked})); } catch (e) {}
+}
+
+// ---------- drawing (same rules as p15ble.render_text) ----------
+function renderLabel(text, size, fontName, frame) {
+  const [L, B] = size.split('x').map(Number);
+  const W = DOTS(L), H = DOTS(B);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#000';
+  const lines = text.split('|');
+  let em = DOTS(1.5), sm = Math.round(0.6 * 8);
+  const e0 = em, s0 = sm;
+  if (frame) { em += 6; sm += 6; }
+  const boxW = W - 2 * em, boxH = H - 2 * sm;
+  const [weight, family] = FONTS[fontName];
+  const measure = px => {
+    g.font = `${weight} ${px}px ${family}`;
+    const m = g.measureText('Hgjy');
+    const asc = m.fontBoundingBoxAscent ?? px * 0.95, desc = m.fontBoundingBoxDescent ?? px * 0.25;
+    const lineH = asc + desc, gap = Math.round(px * 0.15);
+    const w = Math.max(...lines.map(l => g.measureText(l || ' ').width));
+    return {w, h: lineH * lines.length + gap * (lines.length - 1), asc, lineH, gap};
+  };
+  let lo = 6, hi = H * 2, best = 6;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1, m = measure(mid);
+    if (m.w <= boxW && m.h <= boxH) { best = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  const m = measure(best);
+  if (frame) {
+    g.lineWidth = 3; g.strokeStyle = '#000'; g.beginPath();
+    if (g.roundRect) g.roundRect(e0 + 1.5, s0 + 1.5, W - 2 * e0 - 3, H - 2 * s0 - 3, 8);
+    else g.rect(e0 + 1.5, s0 + 1.5, W - 2 * e0 - 3, H - 2 * s0 - 3);
+    g.stroke();
+  }
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  let y = (H - m.h) / 2;
+  for (const l of lines) { g.fillText(l, W / 2, y + m.asc); y += m.lineH + m.gap; }
+  // threshold to pure black/white: the preview shows exactly what prints
+  const img = g.getImageData(0, 0, W, H), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const v = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 < 128 ? 0 : 255;
+    d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+// ---------- printer format (see p15ble.encode_label) ----------
+const hex = s => Uint8Array.from(s.replace(/\s/g, '').match(/../g).map(h => parseInt(h, 16)));
+const HEAD = hex('10fff102 1f700101 1f1151 1fc00100'), TAIL = hex('1fc00101 1d0c 1f1150 10fff145');
+function encodeLabel(c) {
+  const W = c.width, H = c.height, d = c.getContext('2d').getImageData(0, 0, W, H).data;
+  const bw = Math.ceil(H / 8), rows = W, raster = new Uint8Array(bw * rows);
+  // rotate clockwise: printed row r = label column r, printed column x = label row H-1-x
+  for (let r = 0; r < rows; r++) for (let x = 0; x < H; x++) {
+    if (d[((H - 1 - x) * W + r) * 4] < 128) raster[r * bw + (x >> 3)] |= 0x80 >> (x & 7);
+  }
+  const gs = Uint8Array.of(0x1d, 0x76, 0x30, 0, bw & 255, bw >> 8, rows & 255, rows >> 8);
+  const out = new Uint8Array(HEAD.length + gs.length + raster.length + TAIL.length);
+  let o = 0; for (const p of [HEAD, gs, raster, TAIL]) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+// ---------- Bluetooth with the printer's flow control ----------
+const SVC = 0xff00;
+const P = {device: null, write: null, credits: 0, packet: 20, oks: 0, waiters: []};
+const wake = () => { const w = P.waiters; P.waiters = []; w.forEach(f => f()); };
+async function waitFor(cond, ms, what) {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    const left = end - Date.now();
+    if (left <= 0) throw new Error(what);
+    await new Promise(r => { P.waiters.push(r); setTimeout(r, Math.min(left, 400)); });
+  }
+}
+function setConn(state, text) { el.dot.className = state; el.connText.textContent = text; }
+
+async function connect() {
+  if (!navigator.bluetooth) throw new Error('Dieser Browser kann kein Bluetooth (iPad: Bluefy, Mac: Chrome).');
+  if (!P.device) {
+    P.device = await navigator.bluetooth.requestDevice({filters: [{namePrefix: 'P15'}], optionalServices: [SVC]});
+    P.device.addEventListener('gattserverdisconnected', () => { P.write = null; setConn('', 'Getrennt – verbindet beim Drucken neu'); });
+  }
+  if (P.write && P.device.gatt.connected) return;
+  setConn('busy', 'Verbinde …');
+  const server = await P.device.gatt.connect();
+  const svc = await server.getPrimaryService(SVC);
+  const [wr, ok, flow] = await Promise.all([0xff02, 0xff01, 0xff03].map(u => svc.getCharacteristic(u)));
+  P.credits = 0; P.packet = 20;
+  flow.addEventListener('characteristicvaluechanged', ev => {
+    const b = new Uint8Array(ev.target.value.buffer);
+    if (b[0] === 1 && b.length >= 2) P.credits += b[1];
+    else if (b[0] === 2 && b.length >= 3) P.packet = b[1] | b[2] << 8;
+    wake();
+  });
+  ok.addEventListener('characteristicvaluechanged', ev => {
+    const b = new Uint8Array(ev.target.value.buffer);
+    if (b[0] === 0x4f && b[1] === 0x4b) { P.oks++; wake(); }
+  });
+  await flow.startNotifications();
+  await ok.startNotifications();
+  try { await waitFor(() => P.credits > 0, 3000, ''); } catch (e) { P.credits = 1; P.packet = 20; }
+  P.write = wr;
+  setConn('on', 'Verbunden: ' + (P.device.name || 'P15'));
+}
+
+async function sendJob(data) {
+  const expected = P.oks + 1;   // the printer reports "OK" once per label
+  for (let i = 0; i < data.length; i += P.packet) {
+    await waitFor(() => P.credits > 0, 10000, 'Drucker reagiert nicht');
+    const chunk = data.slice(i, i + P.packet);
+    if (P.write.writeValueWithoutResponse) await P.write.writeValueWithoutResponse(chunk);
+    else await P.write.writeValue(chunk);
+    P.credits--;
+  }
+  await waitFor(() => P.oks >= expected, 30000, 'Drucker hat das Etikett nicht bestätigt');
+}
+
+// ---------- UI ----------
+const texts = () => el.text.value.split('\n').map(t => t.trim()).filter(Boolean);
+function preview() {
+  save();
+  const t = texts();
+  if (!t.length) { el.list.innerHTML = '<p class="empty">Noch kein Text eingegeben.</p>'; return; }
+  const n = Math.max(1, parseInt(el.copies.value) || 1);
+  el.list.replaceChildren(...t.map(s => {
+    const row = document.createElement('div'); row.className = 'lab';
+    row.append(renderLabel(s, el.size.value, el.font.value, el.frame.checked));
+    if (n > 1) { const sp = document.createElement('span'); sp.textContent = '× ' + n; row.append(sp); }
+    return row;
+  }));
+}
+function status(msg, err) { el.status.textContent = msg; el.status.className = err ? 'err' : ''; }
+
+el.print.addEventListener('click', async () => {
+  const t = texts();
+  if (!t.length) { status('Bitte zuerst Text eingeben.', true); el.text.focus(); return; }
+  const n = Math.max(1, Math.min(50, parseInt(el.copies.value) || 1));
+  const total = t.length * n;
+  el.print.disabled = true;
+  try {
+    await connect();
+    let k = 0;
+    for (const s of t) {
+      const job = encodeLabel(renderLabel(s, el.size.value, el.font.value, el.frame.checked));
+      for (let c = 0; c < n; c++) { status(`Drucke ${++k} von ${total} …`); await sendJob(job); }
+    }
+    status(`${total} Etikett${total === 1 ? '' : 'en'} gedruckt.`);
+  } catch (e) {
+    if (e && e.name === 'NotFoundError') status('Kein Drucker ausgewählt.', true);
+    else { status('Fehler: ' + (e && e.message || e), true); P.write = null; if (P.device && P.device.gatt.connected) P.device.gatt.disconnect(); }
+  } finally { el.print.disabled = false; }
+});
+el.connect.addEventListener('click', async () => {
+  try { await connect(); status(''); }
+  catch (e) { setConn('', 'Nicht verbunden'); status(e.name === 'NotFoundError' ? 'Kein Drucker ausgewählt.' : 'Fehler: ' + e.message, true); }
+});
+for (const k of ['text', 'size', 'font', 'copies', 'frame']) el[k].addEventListener('input', preview);
+if (!navigator.bluetooth) $('nobt').style.display = 'block';
+preview();
+}
+</script>
+</body>
+</html>
