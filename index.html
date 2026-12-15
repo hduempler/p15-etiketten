@@ -165,7 +165,9 @@ function encodeLabel(c) {
 }
 
 // ---------- Bluetooth with the printer's flow control ----------
-const SVC = 0xff00;
+const U = n => '0000' + n + '-0000-1000-8000-00805f9b34fb';  // full UUIDs: Bluefy is picky
+const SVC = U('ff00');
+let step = '';
 const P = {device: null, write: null, credits: 0, packet: 20, oks: 0, waiters: []};
 const wake = () => { const w = P.waiters; P.waiters = []; w.forEach(f => f()); };
 async function waitFor(cond, ms, what) {
@@ -181,29 +183,45 @@ function setConn(state, text) { el.dot.className = state; el.connText.textConten
 async function connect() {
   if (!navigator.bluetooth) throw new Error('Dieser Browser kann kein Bluetooth (iPad: Bluefy, Mac: Chrome).');
   if (!P.device) {
-    P.device = await navigator.bluetooth.requestDevice({filters: [{namePrefix: 'P15'}], optionalServices: [SVC]});
-    P.device.addEventListener('gattserverdisconnected', () => { P.write = null; setConn('', 'Getrennt – verbindet beim Drucken neu'); });
+    step = 'Drucker auswählen';
+    try {
+      P.device = await navigator.bluetooth.requestDevice({filters: [{namePrefix: 'P15'}], optionalServices: [SVC]});
+    } catch (e) {
+      if (e && e.name === 'NotFoundError') throw e;   // user cancelled
+      P.device = await navigator.bluetooth.requestDevice({acceptAllDevices: true, optionalServices: [SVC]});
+    }
+    const lost = () => { P.write = null; setConn('', 'Getrennt – verbindet beim Drucken neu'); };
+    if (P.device.addEventListener) P.device.addEventListener('gattserverdisconnected', lost);
+    else P.device.ongattserverdisconnected = lost;
   }
   if (P.write && P.device.gatt.connected) return;
   setConn('busy', 'Verbinde …');
+  step = 'Verbindung aufbauen';
   const server = await P.device.gatt.connect();
+  step = 'Dienst FF00 suchen';
   const svc = await server.getPrimaryService(SVC);
-  const [wr, ok, flow] = await Promise.all([0xff02, 0xff01, 0xff03].map(u => svc.getCharacteristic(u)));
+  step = 'Kanäle suchen';
+  const wr = await svc.getCharacteristic(U('ff02'));
+  const ok = await svc.getCharacteristic(U('ff01'));
+  const flow = await svc.getCharacteristic(U('ff03'));
   P.credits = 0; P.packet = 20;
   flow.addEventListener('characteristicvaluechanged', ev => {
-    const b = new Uint8Array(ev.target.value.buffer);
+    const v = ev.target.value, b = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
     if (b[0] === 1 && b.length >= 2) P.credits += b[1];
     else if (b[0] === 2 && b.length >= 3) P.packet = b[1] | b[2] << 8;
     wake();
   });
   ok.addEventListener('characteristicvaluechanged', ev => {
-    const b = new Uint8Array(ev.target.value.buffer);
+    const v = ev.target.value, b = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
     if (b[0] === 0x4f && b[1] === 0x4b) { P.oks++; wake(); }
   });
+  step = 'Meldungen einschalten';
   await flow.startNotifications();
   await ok.startNotifications();
+  step = 'Freigabe abwarten';
   try { await waitFor(() => P.credits > 0, 3000, ''); } catch (e) { P.credits = 1; P.packet = 20; }
   P.write = wr;
+  step = 'Drucken';
   setConn('on', 'Verbunden: ' + (P.device.name || 'P15'));
 }
 
@@ -233,6 +251,11 @@ function preview() {
     return row;
   }));
 }
+function errText(e) {
+  let t = e && (e.message || e.name);
+  if (!t) { try { t = typeof e === 'object' ? JSON.stringify(e) : String(e); } catch (x) { t = String(e); } }
+  return (step ? `beim Schritt „${step}“: ` : '') + t;
+}
 function status(msg, err) { el.status.textContent = msg; el.status.className = err ? 'err' : ''; }
 
 el.print.addEventListener('click', async () => {
@@ -250,13 +273,13 @@ el.print.addEventListener('click', async () => {
     }
     status(`${total} Etikett${total === 1 ? '' : 'en'} gedruckt.`);
   } catch (e) {
-    if (e && e.name === 'NotFoundError') status('Kein Drucker ausgewählt.', true);
-    else { status('Fehler: ' + (e && e.message || e), true); P.write = null; if (P.device && P.device.gatt.connected) P.device.gatt.disconnect(); }
+    if (e && e.name === 'NotFoundError' && step === 'Drucker auswählen') status('Kein Drucker ausgewählt.', true);
+    else { status('Fehler ' + errText(e), true); P.write = null; if (P.device && P.device.gatt.connected) P.device.gatt.disconnect(); }
   } finally { el.print.disabled = false; }
 });
 el.connect.addEventListener('click', async () => {
   try { await connect(); status(''); }
-  catch (e) { setConn('', 'Nicht verbunden'); status(e.name === 'NotFoundError' ? 'Kein Drucker ausgewählt.' : 'Fehler: ' + e.message, true); }
+  catch (e) { setConn('', 'Nicht verbunden'); status(e && e.name === 'NotFoundError' ? 'Kein Drucker ausgewählt.' : 'Fehler ' + errText(e), true); }
 });
 for (const k of ['text', 'size', 'font', 'copies', 'frame']) el[k].addEventListener('input', preview);
 if (!navigator.bluetooth) $('nobt').style.display = 'block';
